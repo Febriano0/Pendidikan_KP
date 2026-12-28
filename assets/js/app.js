@@ -66,12 +66,14 @@ class DashboardApp {
     this.currentRoute = this.detectCurrentRoute();
     this.user = this.loadAndValidateSession();
     this.selectedKapanewon = "all";
+    this.dakFilter = "all";
     this.searchQuery = "";
     this.sortColumn = null;
     this.sortDirection = "asc";
     this.debounceTimer = null;
     this.domCache = new Map();
     this.lastLoggedSearch = "";
+    this._sub3RenderSeq = 0;
     
     this.init();
   }
@@ -469,19 +471,28 @@ class DashboardApp {
         if (s3Badge) { s3Badge.textContent = "Lab & Perpus Aktif"; s3Badge.className = "text-xs font-bold px-3 py-1 rounded-lg bg-blue-100 text-blue-800 border border-blue-300"; }
       } else {
         const item = (typeof DB !== 'undefined' && DB.sarpras) ? DB.sarpras.find(s => s.kapanewon.toLowerCase().includes(kapId)) : null;
-        s1Val.textContent = item ? `${item.baik} (Baik)` : "10 Ruang";
-        if (s1Badge) { s1Badge.textContent = item ? item.spm : "Layak"; s1Badge.className = "text-xs font-bold px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-300"; }
-        s2Val.textContent = item ? item.rusakBerat : "0 Ruang";
-        if (s2Badge) {
-          const hasHeavy = item && item.rusakBerat !== "0 Ruang";
-          s2Badge.textContent = hasHeavy ? "Butuh DAK Rehab" : "Aman";
-          s2Badge.className = hasHeavy ? "text-xs font-bold px-3 py-1 rounded-lg bg-red-100 text-red-800 border border-red-300" : "text-xs font-bold px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-300";
-        }
-        s3Val.textContent = item ? item.dak : "Normal (Perawatan)";
-        if (s3Badge) {
-          const isUrgent = item && item.dak.includes("PRIORITAS");
-          s3Badge.textContent = isUrgent ? "Alokasi DAK" : "Pemeliharaan";
-          s3Badge.className = isUrgent ? "text-xs font-bold px-3 py-1 rounded-lg bg-amber-100 text-amber-800 border border-amber-300" : "text-xs font-bold px-3 py-1 rounded-lg bg-blue-100 text-blue-800 border border-blue-300";
+        if (item && (item.baik === "Data Belum Terisi" || item.isDataUnfilled)) {
+          s1Val.textContent = "Belum Terisi";
+          if (s1Badge) { s1Badge.textContent = "Menunggu Verval Dapodik"; s1Badge.className = "text-xs font-bold px-3 py-1 rounded-lg bg-slate-200 text-slate-700 border border-slate-300"; }
+          s2Val.textContent = "Belum Terisi";
+          if (s2Badge) { s2Badge.textContent = "Data Instrumen Kosong"; s2Badge.className = "text-xs font-bold px-3 py-1 rounded-lg bg-slate-200 text-slate-700 border border-slate-300"; }
+          s3Val.textContent = "Belum Terisi";
+          if (s3Badge) { s3Badge.textContent = "Perlu Pengisian"; s3Badge.className = "text-xs font-bold px-3 py-1 rounded-lg bg-slate-200 text-slate-700 border border-slate-300"; }
+        } else {
+          s1Val.textContent = item ? `${item.baik} (Baik)` : "10 Ruang";
+          if (s1Badge) { s1Badge.textContent = item ? item.spm : "Layak"; s1Badge.className = "text-xs font-bold px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-300"; }
+          s2Val.textContent = item ? item.rusakBerat : "0 Ruang";
+          if (s2Badge) {
+            const hasHeavy = item && item.rusakBerat !== "0 Ruang";
+            s2Badge.textContent = hasHeavy ? "Butuh DAK Rehab" : "Aman";
+            s2Badge.className = hasHeavy ? "text-xs font-bold px-3 py-1 rounded-lg bg-red-100 text-red-800 border border-red-300" : "text-xs font-bold px-3 py-1 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-300";
+          }
+          s3Val.textContent = item ? item.dak : "Normal (Perawatan)";
+          if (s3Badge) {
+            const isUrgent = item && (item.dak || "").toLowerCase().includes("prioritas");
+            s3Badge.textContent = isUrgent ? "Alokasi DAK" : "Pemeliharaan";
+            s3Badge.className = isUrgent ? "text-xs font-bold px-3 py-1 rounded-lg bg-amber-100 text-amber-800 border border-amber-300" : "text-xs font-bold px-3 py-1 rounded-lg bg-blue-100 text-blue-800 border border-blue-300";
+          }
         }
       }
     } else if (route === "sub4") {
@@ -915,23 +926,74 @@ class DashboardApp {
     `).join("");
   }
 
-  renderSub3() {
-    const tbody = document.getElementById("table-sub3-body");
-    if (!tbody || typeof DB === 'undefined') return;
+  updateDbModeIndicator() {
+    const indicator = document.getElementById("dbModeIndicator");
+    if (!indicator) return;
 
-    let data = DB.sarpras;
-    if (this.selectedKapanewon !== "all") {
+    const mode = (typeof window !== "undefined" && window.supabaseDataService && typeof window.supabaseDataService.getMode === "function")
+      ? window.supabaseDataService.getMode()
+      : "LOCAL_FALLBACK";
+
+    if (mode === "SUPABASE_CLOUD") {
+      indicator.className = "px-3 py-1.5 bg-blue-50 text-blue-800 border border-blue-300 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs";
+      indicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span><span>Supabase Cloud Live</span>`;
+    } else {
+      indicator.className = "px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs";
+      indicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>Supabase Ready (Hybrid Local)</span>`;
+    }
+  }
+
+  async fetchSarprasRecords() {
+    const filters = {
+      kapanewon: this.selectedKapanewon,
+      dakPrioritas: this.dakFilter,
+      searchQuery: this.searchQuery
+    };
+
+    if (typeof window !== "undefined" && window.supabaseDataService && typeof window.supabaseDataService.fetchSarprasData === "function") {
+      try {
+        const rows = await window.supabaseDataService.fetchSarprasData(filters);
+        if (Array.isArray(rows)) return rows;
+      } catch (err) {
+        console.warn("Fallback ke DB.sarpras lokal:", err);
+      }
+    }
+
+    let data = (typeof DB !== "undefined" && DB.sarpras) ? [...DB.sarpras] : [];
+    if (this.selectedKapanewon && this.selectedKapanewon !== "all") {
       data = data.filter(d => d.kapanewon.toLowerCase().includes(this.selectedKapanewon.toLowerCase()));
     }
+    if (this.dakFilter && this.dakFilter !== "all") {
+      data = data.filter(d => {
+        const dakVal = (d.dak || "").toLowerCase();
+        if (this.dakFilter === "prioritas-1") return dakVal.includes("prioritas 1");
+        if (this.dakFilter === "prioritas-2") return dakVal.includes("prioritas 2");
+        if (this.dakFilter === "normal") return dakVal.includes("normal");
+        if (this.dakFilter === "unfilled") return dakVal.includes("belum terisi") || d.isDataUnfilled === true;
+        return true;
+      });
+    }
     if (this.searchQuery) {
-      data = data.filter(d => 
+      data = data.filter(d =>
         d.nama.toLowerCase().includes(this.searchQuery) ||
         d.kapanewon.toLowerCase().includes(this.searchQuery) ||
         (d.kalurahan && d.kalurahan.toLowerCase().includes(this.searchQuery)) ||
         (d.sanitasi && d.sanitasi.toLowerCase().includes(this.searchQuery)) ||
-        (d.saranaTik && d.saranaTik.toLowerCase().includes(this.searchQuery))
+        (d.saranaTik && d.saranaTik.toLowerCase().includes(this.searchQuery)) ||
+        (d.npsn && d.npsn.includes(this.searchQuery))
       );
     }
+    return data;
+  }
+
+  async renderSub3() {
+    const tbody = document.getElementById("table-sub3-body");
+    if (!tbody) return;
+
+    this.updateDbModeIndicator();
+    const reqSeq = ++this._sub3RenderSeq;
+    let data = await this.fetchSarprasRecords();
+    if (reqSeq !== this._sub3RenderSeq) return;
 
     data = this.sortData(data);
 
@@ -940,28 +1002,108 @@ class DashboardApp {
       return;
     }
 
+    // Helper Penanganan Data Kosong / "Data Belum Terisi" (FR-D5)
+    const formatCell = (val, customClass = '') => {
+      if (!val || val === "Data Belum Terisi" || val === "-" || val === null) {
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10.5px] font-bold bg-slate-200 text-slate-700 border border-slate-300">Data Belum Terisi</span>`;
+      }
+      return `<span class="${customClass}">${SecurityUtils.escapeHTML(val)}</span>`;
+    };
+
+    const formatDakBadge = (val, color) => {
+      if (!val || val === "Data Belum Terisi") {
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10.5px] font-bold bg-slate-200 text-slate-700 border border-slate-300">Data Belum Terisi</span>`;
+      }
+      return `<span class="badge badge-${SecurityUtils.escapeHTML(color)}">${SecurityUtils.escapeHTML(val)}</span>`;
+    };
+
     tbody.innerHTML = data.map(item => `
       <tr>
         <td class="p-3 font-mono text-slate-500 text-xs">${SecurityUtils.escapeHTML(item.npsn)}</td>
         <td class="p-3 font-bold text-slate-900">${SecurityUtils.escapeHTML(item.nama)}</td>
         <td class="p-3 text-slate-800">${SecurityUtils.escapeHTML(item.kapanewon)}</td>
-        <td class="p-3 text-slate-800 font-medium">${SecurityUtils.escapeHTML(item.kalurahan)}</td>
+        <td class="p-3 text-slate-800 font-medium">${SecurityUtils.escapeHTML(item.kalurahan || '-')}</td>
         <td class="p-3">
           <span class="badge badge-blue">${SecurityUtils.escapeHTML(item.sumber)}</span>
         </td>
-        <td class="p-3 text-slate-800">${SecurityUtils.escapeHTML(item.baik)}</td>
-        <td class="p-3 text-slate-800">${SecurityUtils.escapeHTML(item.rusakRingan)}</td>
-        <td class="p-3 font-bold text-red-600">${SecurityUtils.escapeHTML(item.rusakBerat)}</td>
-        <td class="p-3 text-xs font-semibold ${item.sanitasi.includes('Rehab') || item.sanitasi.includes('Defisit') ? 'text-amber-700' : 'text-emerald-700'}">${SecurityUtils.escapeHTML(item.sanitasi)}</td>
-        <td class="p-3 text-xs font-medium text-slate-800">${SecurityUtils.escapeHTML(item.saranaTik)}</td>
-        <td class="p-3 text-slate-800">${SecurityUtils.escapeHTML(item.spm)}</td>
-        <td class="p-3 text-slate-800">${SecurityUtils.escapeHTML(item.perpus)}</td>
-        <td class="p-3 text-slate-800">${SecurityUtils.escapeHTML(item.lab)}</td>
+        <td class="p-3 text-slate-800">${formatCell(item.baik)}</td>
+        <td class="p-3 text-slate-800">${formatCell(item.rusakRingan)}</td>
+        <td class="p-3 font-bold text-red-600">${formatCell(item.rusakBerat, 'font-bold text-red-600')}</td>
+        <td class="p-3 text-xs font-semibold ${item.sanitasi && (item.sanitasi.includes('Rehab') || item.sanitasi.includes('Defisit')) ? 'text-amber-700' : 'text-emerald-700'}">${formatCell(item.sanitasi)}</td>
+        <td class="p-3 text-xs font-medium text-slate-800">${formatCell(item.saranaTik)}</td>
+        <td class="p-3 text-slate-800">${formatCell(item.spm)}</td>
+        <td class="p-3 text-slate-800">${formatCell(item.perpus)}</td>
+        <td class="p-3 text-slate-800">${formatCell(item.lab)}</td>
         <td class="p-3">
-          <span class="badge badge-${SecurityUtils.escapeHTML(item.statusColor)}">${SecurityUtils.escapeHTML(item.dak)}</span>
+          ${formatDakBadge(item.dak, item.statusColor)}
         </td>
       </tr>
     `).join("");
+  }
+
+  filterByDak(priorityType) {
+    this.dakFilter = priorityType;
+    
+    const btnMap = {
+      'all': 'btnDakAll',
+      'prioritas-1': 'btnDak1',
+      'prioritas-2': 'btnDak2',
+      'normal': 'btnDakNormal',
+      'unfilled': 'btnDakUnfilled'
+    };
+
+    Object.keys(btnMap).forEach(key => {
+      const btn = document.getElementById(btnMap[key]);
+      if (btn) {
+        if (key === priorityType) {
+          btn.className = "px-3 py-1.5 bg-slate-900 text-white text-xs font-bold rounded-lg transition shadow-xs cursor-pointer";
+        } else {
+          btn.className = "px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-bold rounded-lg transition shadow-xs cursor-pointer";
+        }
+      }
+    });
+
+    // Otomatis urutkan berdasarkan kerusakan berat terbesar saat filter Prioritas 1 aktif (FR-D4)
+    if (priorityType === 'prioritas-1') {
+      this.sortColumn = 'rusakBerat';
+      this.sortDirection = 'desc';
+      this.updateSortHeaderIcons('rusakBerat');
+    }
+
+    this.renderSub3();
+    auditLogger.log("DAK_FILTER_CHANGED", this.user ? this.user.name : "Guest", `Filter: ${priorityType}`);
+  }
+
+  async exportDakCsv() {
+    const data = this.sortData(await this.fetchSarprasRecords());
+
+    const headers = ["NPSN", "Nama Sekolah", "Kapanewon", "Kalurahan", "Sumber Data", "Kondisi Baik", "Rusak Ringan", "Rusak Berat", "Sanitasi Air", "Sarana TIK", "Kelayakan SPM", "Perpus", "Lab", "Prioritas DAK"];
+    const rows = data.map(d => [
+      `"${d.npsn || ''}"`,
+      `"${(d.nama || '').replace(/"/g, '""')}"`,
+      `"${d.kapanewon || ''}"`,
+      `"${d.kalurahan || ''}"`,
+      `"${d.sumber || ''}"`,
+      `"${d.baik || ''}"`,
+      `"${d.rusakRingan || ''}"`,
+      `"${d.rusakBerat || ''}"`,
+      `"${d.sanitasi || ''}"`,
+      `"${d.saranaTik || ''}"`,
+      `"${d.spm || ''}"`,
+      `"${d.perpus || ''}"`,
+      `"${d.lab || ''}"`,
+      `"${d.dak || ''}"`
+    ]);
+
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `Daftar_Prioritas_DAK_Kulon_Progo_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    auditLogger.log("DATA_EXPORTED", this.user ? this.user.name : "Guest", `Exported DAK CSV (${data.length} baris)`);
   }
 
   renderSub4() {
