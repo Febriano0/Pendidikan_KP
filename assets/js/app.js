@@ -73,6 +73,7 @@ class DashboardApp {
     this.debounceTimer = null;
     this.domCache = new Map();
     this.lastLoggedSearch = "";
+    this._sub3RenderSeq = 0;
     
     this.init();
   }
@@ -488,7 +489,7 @@ class DashboardApp {
           }
           s3Val.textContent = item ? item.dak : "Normal (Perawatan)";
           if (s3Badge) {
-            const isUrgent = item && item.dak.includes("PRIORITAS");
+            const isUrgent = item && (item.dak || "").toLowerCase().includes("prioritas");
             s3Badge.textContent = isUrgent ? "Alokasi DAK" : "Pemeliharaan";
             s3Badge.className = isUrgent ? "text-xs font-bold px-3 py-1 rounded-lg bg-amber-100 text-amber-800 border border-amber-300" : "text-xs font-bold px-3 py-1 rounded-lg bg-blue-100 text-blue-800 border border-blue-300";
           }
@@ -925,28 +926,55 @@ class DashboardApp {
     `).join("");
   }
 
-  renderSub3() {
-    const tbody = document.getElementById("table-sub3-body");
-    if (!tbody || typeof DB === 'undefined') return;
+  updateDbModeIndicator() {
+    const indicator = document.getElementById("dbModeIndicator");
+    if (!indicator) return;
 
-    let data = DB.sarpras;
-    if (this.selectedKapanewon !== "all") {
-      data = data.filter(d => d.kapanewon.toLowerCase().includes(this.selectedKapanewon.toLowerCase()));
+    const mode = (typeof window !== "undefined" && window.supabaseDataService && typeof window.supabaseDataService.getMode === "function")
+      ? window.supabaseDataService.getMode()
+      : "LOCAL_FALLBACK";
+
+    if (mode === "SUPABASE_CLOUD") {
+      indicator.className = "px-3 py-1.5 bg-blue-50 text-blue-800 border border-blue-300 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs";
+      indicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span><span>Supabase Cloud Live</span>`;
+    } else {
+      indicator.className = "px-3 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs";
+      indicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>Supabase Ready (Hybrid Local)</span>`;
+    }
+  }
+
+  async fetchSarprasRecords() {
+    const filters = {
+      kapanewon: this.selectedKapanewon,
+      dakPrioritas: this.dakFilter,
+      searchQuery: this.searchQuery
+    };
+
+    if (typeof window !== "undefined" && window.supabaseDataService && typeof window.supabaseDataService.fetchSarprasData === "function") {
+      try {
+        const rows = await window.supabaseDataService.fetchSarprasData(filters);
+        if (Array.isArray(rows)) return rows;
+      } catch (err) {
+        console.warn("Fallback ke DB.sarpras lokal:", err);
+      }
     }
 
-    // Filter Khusus Prioritas DAK (FR-D4 & FR-D5)
+    let data = (typeof DB !== "undefined" && DB.sarpras) ? [...DB.sarpras] : [];
+    if (this.selectedKapanewon && this.selectedKapanewon !== "all") {
+      data = data.filter(d => d.kapanewon.toLowerCase().includes(this.selectedKapanewon.toLowerCase()));
+    }
     if (this.dakFilter && this.dakFilter !== "all") {
       data = data.filter(d => {
-        if (this.dakFilter === 'prioritas-1') return (d.dak || '').includes('PRIORITAS 1');
-        if (this.dakFilter === 'prioritas-2') return (d.dak || '').includes('PRIORITAS 2');
-        if (this.dakFilter === 'normal') return (d.dak || '').includes('Normal');
-        if (this.dakFilter === 'unfilled') return (d.dak || '').includes('Belum Terisi') || d.isDataUnfilled === true;
+        const dakVal = (d.dak || "").toLowerCase();
+        if (this.dakFilter === "prioritas-1") return dakVal.includes("prioritas 1");
+        if (this.dakFilter === "prioritas-2") return dakVal.includes("prioritas 2");
+        if (this.dakFilter === "normal") return dakVal.includes("normal");
+        if (this.dakFilter === "unfilled") return dakVal.includes("belum terisi") || d.isDataUnfilled === true;
         return true;
       });
     }
-
     if (this.searchQuery) {
-      data = data.filter(d => 
+      data = data.filter(d =>
         d.nama.toLowerCase().includes(this.searchQuery) ||
         d.kapanewon.toLowerCase().includes(this.searchQuery) ||
         (d.kalurahan && d.kalurahan.toLowerCase().includes(this.searchQuery)) ||
@@ -955,6 +983,17 @@ class DashboardApp {
         (d.npsn && d.npsn.includes(this.searchQuery))
       );
     }
+    return data;
+  }
+
+  async renderSub3() {
+    const tbody = document.getElementById("table-sub3-body");
+    if (!tbody) return;
+
+    this.updateDbModeIndicator();
+    const reqSeq = ++this._sub3RenderSeq;
+    let data = await this.fetchSarprasRecords();
+    if (reqSeq !== this._sub3RenderSeq) return;
 
     data = this.sortData(data);
 
@@ -1035,20 +1074,8 @@ class DashboardApp {
     auditLogger.log("DAK_FILTER_CHANGED", this.user ? this.user.name : "Guest", `Filter: ${priorityType}`);
   }
 
-  exportDakCsv() {
-    let data = (typeof DB !== 'undefined' && DB.sarpras) ? DB.sarpras : [];
-    if (this.selectedKapanewon !== "all") {
-      data = data.filter(d => d.kapanewon.toLowerCase().includes(this.selectedKapanewon.toLowerCase()));
-    }
-    if (this.dakFilter && this.dakFilter !== "all") {
-      data = data.filter(d => {
-        if (this.dakFilter === 'prioritas-1') return (d.dak || '').includes('PRIORITAS 1');
-        if (this.dakFilter === 'prioritas-2') return (d.dak || '').includes('PRIORITAS 2');
-        if (this.dakFilter === 'normal') return (d.dak || '').includes('Normal');
-        if (this.dakFilter === 'unfilled') return (d.dak || '').includes('Belum Terisi') || d.isDataUnfilled === true;
-        return true;
-      });
-    }
+  async exportDakCsv() {
+    const data = this.sortData(await this.fetchSarprasRecords());
 
     const headers = ["NPSN", "Nama Sekolah", "Kapanewon", "Kalurahan", "Sumber Data", "Kondisi Baik", "Rusak Ringan", "Rusak Berat", "Sanitasi Air", "Sarana TIK", "Kelayakan SPM", "Perpus", "Lab", "Prioritas DAK"];
     const rows = data.map(d => [

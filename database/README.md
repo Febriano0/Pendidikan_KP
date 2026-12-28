@@ -50,13 +50,15 @@ erDiagram
 
 ---
 
-## 3. Matriks Hak Akses (3 Roles Sesuai Rapat 7 Nov 2026)
+## 3. Matriks Hak Akses (RBAC & Keamanan RLS)
+
+Helper fungsi `public.get_user_role()` membaca klaim `app_metadata.role` pada JWT Supabase (hanya dapat diatur oleh server / `service_role`, bukan `user_metadata` yang dapat ditulis klien), dengan fallback aman ke `'pimpinan'`.
 
 | Nama Peran | Deskripsi Pengguna | Hak Akses Tabel | Kebijakan RLS |
 | :--- | :--- | :--- | :--- |
 | **`pimpinan`** | Bupati Kulon Progo & Pejabat Utama | Read-Only (*SELECT*) | Hanya dapat melihat data analitik, visual peta, dan *decision support system*. Tidak dapat mengubah data. |
-| **`super_admin`** | Tim IT Diskominfo Kulon Progo | Full Access (*ALL*) | Mengelola integrasi teknis, backbone API, token penghubung, serta audit log sistem. |
-| **`admin_disdikpora`** | Staf Operasional Dinas Pendidikan | Read-Write (*SELECT, INSERT, UPDATE*) | Mengunggah data cadangan triwulanan, memverifikasi isian Dapodik sekolah, dan memperbarui usulan DAK. |
+| **`super_admin`** | Tim IT Diskominfo Kulon Progo | Full Access (*ALL*) | Mengelola tabel referensi (`ref_kapanewon`, `ref_kalurahan`), integrasi teknis, backbone API, serta audit log sistem. |
+| **`admin_disdikpora`** | Staf Operasional Dinas Pendidikan | Read-Write (*SELECT, INSERT, UPDATE, DELETE*) | Mengunggah data cadangan triwulanan, memperbarui isian Dapodik sekolah, dan memperbarui usulan DAK. |
 
 ---
 

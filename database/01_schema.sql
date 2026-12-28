@@ -248,15 +248,19 @@ SELECT
         WHEN pnj.is_data_filled = FALSE THEN 'Data Belum Terisi'
         ELSE concat(pnj.jumlah_komputer_tik, ' Unit (', pnj.keterangan_tik, ')')
     END AS sarana_tik,
-    -- Prioritas DAK Otomatis (FR-D4)
-    COALESCE(dak.prioritas, 'Normal (Perawatan)') AS status_dak,
+    -- Prioritas DAK Otomatis (FR-D4 & FR-D5)
+    CASE
+        WHEN rk.is_data_filled = FALSE THEN 'Data Belum Terisi'::prioritas_dak
+        ELSE COALESCE(dak.prioritas, 'Normal (Perawatan)'::prioritas_dak)
+    END AS status_dak,
     CASE 
+        WHEN rk.is_data_filled = FALSE OR dak.prioritas = 'Data Belum Terisi' THEN 'slate'
         WHEN dak.prioritas = 'Prioritas 1 (Mendesak)' THEN 'red'
         WHEN dak.prioritas = 'Prioritas 2 (Rehab)' THEN 'amber'
         WHEN dak.prioritas = 'Normal (Perawatan)' THEN 'emerald'
         ELSE 'slate'
     END AS status_color,
-    rk.is_data_filled AS is_verified_complete
+    COALESCE(rk.is_data_filled, FALSE) AS is_verified_complete
 FROM satuan_pendidikan sp
 JOIN ref_kapanewon k ON sp.kapanewon_id = k.id
 LEFT JOIN ref_kalurahan kal ON sp.kalurahan_id = kal.id
@@ -272,14 +276,16 @@ SELECT
     k.nama AS kapanewon,
     k.zona,
     count(sp.npsn) AS total_sekolah,
-    sum(COALESCE(rk.jumlah_baik, 0)) AS total_ruang_baik,
-    sum(COALESCE(rk.jumlah_rusak_ringan, 0)) AS total_rusak_ringan,
-    sum(COALESCE(rk.jumlah_rusak_berat, 0)) AS total_rusak_berat,
+    count(CASE WHEN san.is_data_filled = TRUE AND san.status_spm <> 'Data Belum Terisi' THEN 1 END) AS total_sekolah_terisi_sanitasi,
+    count(CASE WHEN rk.is_data_filled = FALSE OR san.is_data_filled = FALSE OR san.status_spm = 'Data Belum Terisi' THEN 1 END) AS sekolah_belum_terisi,
+    sum(CASE WHEN rk.is_data_filled = TRUE THEN COALESCE(rk.jumlah_baik, 0) ELSE 0 END) AS total_ruang_baik,
+    sum(CASE WHEN rk.is_data_filled = TRUE THEN COALESCE(rk.jumlah_rusak_ringan, 0) ELSE 0 END) AS total_rusak_ringan,
+    sum(CASE WHEN rk.is_data_filled = TRUE THEN COALESCE(rk.jumlah_rusak_berat, 0) ELSE 0 END) AS total_rusak_berat,
     count(CASE WHEN dak.prioritas = 'Prioritas 1 (Mendesak)' THEN 1 END) AS sekolah_prioritas_dak_1,
-    count(CASE WHEN san.status_spm IN ('Sangat Layak', 'Layak') THEN 1 END) AS sekolah_sanitasi_layak,
+    count(CASE WHEN san.is_data_filled = TRUE AND san.status_spm IN ('Sangat Layak', 'Layak') THEN 1 END) AS sekolah_sanitasi_layak,
     round(
-        (count(CASE WHEN san.status_spm IN ('Sangat Layak', 'Layak') THEN 1 END)::numeric / 
-        NULLIF(count(sp.npsn), 0)::numeric) * 100, 
+        (count(CASE WHEN san.is_data_filled = TRUE AND san.status_spm IN ('Sangat Layak', 'Layak') THEN 1 END)::numeric / 
+        NULLIF(count(CASE WHEN san.is_data_filled = TRUE AND san.status_spm <> 'Data Belum Terisi' THEN 1 END), 0)::numeric) * 100, 
         1
     ) AS persentase_spm_layak
 FROM ref_kapanewon k

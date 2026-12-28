@@ -40,11 +40,38 @@ class SupabaseDataService {
   }
 
   /**
+   * Menormalisasi nilai filter prioritas DAK agar selaras dengan enum SQL `prioritas_dak`
+   * @param {string} filterVal
+   * @returns {string}
+   */
+  normalizeDakFilter(filterVal) {
+    if (!filterVal) return 'all';
+    const v = String(filterVal).trim().toLowerCase();
+    if (v === 'all' || v === '') return 'all';
+    if (v === 'prioritas-1' || v === 'prioritas_1' || v === 'prioritas 1 (mendesak)' || v.includes('prioritas 1')) {
+      return 'Prioritas 1 (Mendesak)';
+    }
+    if (v === 'prioritas-2' || v === 'prioritas_2' || v === 'prioritas 2 (rehab)' || v.includes('prioritas 2')) {
+      return 'Prioritas 2 (Rehab)';
+    }
+    if (v === 'normal' || v === 'normal (perawatan)') {
+      return 'Normal (Perawatan)';
+    }
+    if (v === 'unfilled' || v === 'belum_terisi' || v === 'data belum terisi' || v.includes('belum terisi')) {
+      return 'Data Belum Terisi';
+    }
+    return filterVal;
+  }
+
+  /**
    * Mengambil data detail Sarpras untuk tabel sub3
    * @param {Object} filters { kapanewon, dakPrioritas, searchQuery }
    * @returns {Promise<Array>}
    */
   async fetchSarprasData(filters = {}) {
+    const normalizedDak = this.normalizeDakFilter(filters.dakPrioritas);
+    const searchQ = (filters.searchQuery || '').trim().toLowerCase();
+
     // Jika Supabase terkonfigurasi, coba ambil dari view Supabase REST API
     if (this.config.isConfigured()) {
       try {
@@ -52,8 +79,8 @@ class SupabaseDataService {
         if (filters.kapanewon && filters.kapanewon !== 'all') {
           endpoint += `&kapanewon_id=eq.${encodeURIComponent(filters.kapanewon.toLowerCase())}`;
         }
-        if (filters.dakPrioritas && filters.dakPrioritas !== 'all') {
-          endpoint += `&status_dak=eq.${encodeURIComponent(filters.dakPrioritas)}`;
+        if (normalizedDak !== 'all') {
+          endpoint += `&status_dak=eq.${encodeURIComponent(normalizedDak)}`;
         }
 
         const response = await fetch(endpoint, {
@@ -68,7 +95,7 @@ class SupabaseDataService {
         if (response.ok) {
           const cloudData = await response.json();
           // Transformasikan ke struktur yang kompatibel dengan tabel front-end
-          return cloudData.map(item => ({
+          let mapped = cloudData.map(item => ({
             npsn: item.npsn,
             nama: item.nama_sekolah,
             kapanewon: item.kapanewon,
@@ -84,8 +111,22 @@ class SupabaseDataService {
             lab: item.status_lab,
             dak: item.status_dak,
             statusColor: item.status_color,
-            isVerified: item.is_verified_complete
+            isVerified: item.is_verified_complete,
+            isDataUnfilled: item.is_verified_complete === false || item.status_dak === 'Data Belum Terisi'
           }));
+
+          if (searchQ) {
+            mapped = mapped.filter(d =>
+              (d.nama && d.nama.toLowerCase().includes(searchQ)) ||
+              (d.kapanewon && d.kapanewon.toLowerCase().includes(searchQ)) ||
+              (d.kalurahan && d.kalurahan.toLowerCase().includes(searchQ)) ||
+              (d.sanitasi && d.sanitasi.toLowerCase().includes(searchQ)) ||
+              (d.saranaTik && d.saranaTik.toLowerCase().includes(searchQ)) ||
+              (d.npsn && d.npsn.includes(searchQ))
+            );
+          }
+
+          return mapped;
         }
       } catch (err) {
         console.warn('Gagal memuat data dari Supabase, beralih otomatis ke Local Fallback DB:', err);
@@ -99,23 +140,24 @@ class SupabaseDataService {
       dataset = dataset.filter(d => d.kapanewon.toLowerCase().includes(filters.kapanewon.toLowerCase()));
     }
 
-    if (filters.dakPrioritas && filters.dakPrioritas !== 'all') {
+    if (normalizedDak !== 'all') {
       dataset = dataset.filter(d => {
-        if (filters.dakPrioritas === 'PRIORITAS_1') return (d.dak || '').includes('PRIORITAS 1');
-        if (filters.dakPrioritas === 'PRIORITAS_2') return (d.dak || '').includes('PRIORITAS 2');
-        if (filters.dakPrioritas === 'NORMAL') return (d.dak || '').includes('Normal');
-        if (filters.dakPrioritas === 'BELUM_TERISI') return (d.dak || '').includes('Belum Terisi') || d.isDataUnfilled === true;
-        return true;
+        const dakVal = (d.dak || '').toLowerCase();
+        if (normalizedDak === 'Data Belum Terisi') {
+          return dakVal === 'data belum terisi' || dakVal.includes('belum terisi') || d.isDataUnfilled === true;
+        }
+        return dakVal === normalizedDak.toLowerCase();
       });
     }
 
-    if (filters.searchQuery) {
-      const q = filters.searchQuery.toLowerCase();
+    if (searchQ) {
       dataset = dataset.filter(d =>
-        (d.nama && d.nama.toLowerCase().includes(q)) ||
-        (d.kapanewon && d.kapanewon.toLowerCase().includes(q)) ||
-        (d.kalurahan && d.kalurahan.toLowerCase().includes(q)) ||
-        (d.npsn && d.npsn.includes(q))
+        (d.nama && d.nama.toLowerCase().includes(searchQ)) ||
+        (d.kapanewon && d.kapanewon.toLowerCase().includes(searchQ)) ||
+        (d.kalurahan && d.kalurahan.toLowerCase().includes(searchQ)) ||
+        (d.sanitasi && d.sanitasi.toLowerCase().includes(searchQ)) ||
+        (d.saranaTik && d.saranaTik.toLowerCase().includes(searchQ)) ||
+        (d.npsn && d.npsn.includes(searchQ))
       );
     }
 
@@ -144,7 +186,7 @@ class SupabaseDataService {
     // Fallback: Urutkan DB.sarpras berdasarkan rusakBerat tertinggi
     if (typeof DB !== 'undefined' && DB.sarpras) {
       return [...DB.sarpras]
-        .filter(s => (s.dak || '').includes('PRIORITAS'))
+        .filter(s => (s.dak || '').toLowerCase().includes('prioritas'))
         .sort((a, b) => {
           const valA = parseInt(a.rusakBerat) || 0;
           const valB = parseInt(b.rusakBerat) || 0;
